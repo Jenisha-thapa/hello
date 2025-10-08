@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>POST Tester — /generate</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial; padding: 24px; background:#f7f8fb; color:#111 }
+    .card { background: #fff; padding: 18px; border-radius: 10px; box-shadow: 0 6px 18px rgba(20,20,40,0.06); max-width:900px; margin:auto }
+    label { display:block; margin-top:12px; font-weight:600; font-size:0.95rem }
+    textarea, input[type="text"], input[type="number"] { width:100%; padding:10px; border-radius:8px; border:1px solid #e3e7ee; margin-top:6px; font-size:0.95rem; box-sizing:border-box }
+    .row { display:flex; gap:12px; }
+    .col { flex:1 }
+    button { margin-top:12px; padding:10px 14px; border-radius:8px; border:0; background:#4f46e5; color:white; font-weight:700; cursor:pointer }
+    pre { background:#0b1220; color:#dbeafe; padding:12px; border-radius:8px; overflow:auto; max-height:420px }
+    .muted { color:#6b7280; font-size:0.9rem }
+    .warning { color:#b45309; font-weight:700 }
+    .success { color:#065f46; font-weight:700 }
+    .small { font-size:0.85rem; color:#6b7280 }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>/generate POST tester</h2>
+    <p class="small">Target URL: <code id="targetUrl">http://localhost:3000/generate</code></p>
+
+    <form id="form">
+      <label for="prompt">Prompt (JSON field: <code>prompt</code>)</label>
+      <textarea id="prompt" rows="5" placeholder="Explain the benefits of solar energy in 3 bullets.">Explain the benefits of solar energy in 3 bullets.</textarea>
+
+      <div class="row">
+        <div class="col">
+          <label for="model">Model (optional)</label>
+          <input id="model" type="text" placeholder='e.g. "gemini-2.5-flash"' />
+        </div>
+        <div style="width:140px">
+          <label for="temperature">Temperature</label>
+          <input id="temperature" type="number" step="0.1" min="0" max="2" value="0.3" />
+        </div>
+        <div style="width:140px">
+          <label for="maxOutputTokens">Max tokens</label>
+          <input id="maxOutputTokens" type="number" min="1" value="200" />
+        </div>
+      </div>
+
+      <label for="auth">Authorization token (optional)</label>
+      <input id="auth" type="text" placeholder="Bearer token (will be used as Authorization: Bearer &lt;value&gt;)" />
+
+      <div style="margin-top:10px">
+        <label><input id="includeCredentials" type="checkbox" /> Include credentials (cookies) on fetch</label>
+        <span class="small"> — only check if you have a valid auth cookie for the server host and the server allows credentials.</span>
+      </div>
+
+      <button type="submit">Send POST</button>
+      <button type="button" id="clearBtn" style="background:#ef4444; margin-left:10px">Clear output</button>
+    </form>
+
+    <section style="margin-top:18px">
+      <div class="small muted">Response</div>
+      <div id="resultArea" style="margin-top:8px">
+        <pre id="result">No request sent yet.</pre>
+      </div>
+    </section>
+
+    <section style="margin-top:14px">
+      <div class="small muted">Notes</div>
+      <ul>
+        <li class="small">If the server responds with HTML (login page), the tunnel/endpoint may be protected — you'll see HTML in the response preview.</li>
+        <li class="small">Serve this file via <code>python -m http.server 8000</code> and open <code>http://localhost:8000/index.html</code> for best results.</li>
+      </ul>
+    </section>
+  </div>
+
+  <script>
+    // CORRECT TARGET
+    const TARGET = "https://jqp3g55s-3000.inc1.devtunnels.ms/generate";
+    document.getElementById("targetUrl").textContent = TARGET;
+
+    const form = document.getElementById("form");
+    const resultEl = document.getElementById("result");
+    const clearBtn = document.getElementById("clearBtn");
+
+    function pretty(obj) {
+      try { return JSON.stringify(obj, null, 2); }
+      catch (e) { return String(obj); }
+    }
+
+    clearBtn.addEventListener("click", () => {
+      resultEl.textContent = "No request sent yet.";
+    });
+
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      resultEl.textContent = "Sending request...";
+
+      const prompt = document.getElementById("prompt").value;
+      const model = document.getElementById("model").value.trim();
+      const temperature = parseFloat(document.getElementById("temperature").value || "1");
+      const maxOutputTokens = parseInt(document.getElementById("maxOutputTokens").value || "512", 10);
+      const auth = document.getElementById("auth").value.trim();
+      const includeCredentials = document.getElementById("includeCredentials").checked;
+
+      // Build JSON body (only include optional fields if present)
+      const body = { prompt };
+      if (model) body.model = model;
+      if (!Number.isNaN(temperature)) body.temperature = temperature;
+      if (!Number.isNaN(maxOutputTokens)) body.maxOutputTokens = maxOutputTokens;
+
+      const headers = { "Content-Type": "application/json" };
+      if (auth) {
+        headers["Authorization"] = auth.startsWith("Bearer ") ? auth : `Bearer ${auth}`;
+      }
+
+      // IMPORTANT: server uses Access-Control-Allow-Origin: * in testing.
+      // Browsers forbid sending credentials if the server responds with "*" for ACAO.
+      // So only send credentials if user explicitly checked and they understand server must accept credentials.
+      const credentialsMode = includeCredentials ? "include" : "omit";
+
+      try {
+        const resp = await fetch(TARGET, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          credentials: credentialsMode,
+          redirect: "follow"
+        });
+
+        const ct = resp.headers.get("content-type") || "";
+
+        if (ct.includes("application/json")) {
+          const json = await resp.json();
+          resultEl.textContent = pretty({ status: resp.status, headers: Object.fromEntries(resp.headers.entries()), body: json });
+        } else {
+          const text = await resp.text();
+          if (text.trim().startsWith("<!doctype") || text.includes("<html")) {
+            resultEl.textContent = JSON.stringify({
+              status: resp.status,
+              note: "Received HTML (likely login or redirect page). The endpoint may be protected / require sign-in.",
+              htmlPreview: text.slice(0, 2000) + (text.length > 2000 ? "\n\n...(truncated)..." : "")
+            }, null, 2);
+          } else {
+            resultEl.textContent = pretty({ status: resp.status, bodyText: text });
+          }
+        }
+      } catch (err) {
+        // Helpful hint for common issues
+        const errMsg = String(err || "");
+        let hint = "";
+        if (errMsg.toLowerCase().includes("failed to fetch") || errMsg.toLowerCase().includes("networkerror")) {
+          hint = " (Hint: this is commonly a CORS/preflight, mixed-content, network or server down problem.)";
+        }
+        resultEl.textContent = pretty({ error: errMsg, hint });
+      }
+    });
+  </script>
+</body>
+</html>
